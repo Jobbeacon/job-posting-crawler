@@ -113,6 +113,14 @@ crawler:
     queue: job-posting.parsed
     routing-key: job-posting.parsed
 
+  # Recrawling a posting already on file, requested by the backend (com.jobbeacon.recrawl.RecrawlScheduler) and
+  # reported back over job-posting (changed) or job-removed (gone) below. See CrawlWorker.handleRecrawl.
+  recrawl:
+    request-queue: ${RECRAWL_REQUEST_QUEUE:recrawl-request.queue}
+    removed-exchange: ${JOB_REMOVED_EXCHANGE:job-removed}
+    removed-queue: ${JOB_REMOVED_QUEUE:job-removed.queue}
+    removed-routing-key: ${JOB_REMOVED_ROUTING_KEY:job-removed}
+
   sources:
     - name: TOPCV
       enabled: true

@@ -15,6 +15,7 @@ import org.example.jobpostingcrawler.model.JobPosting;
 import org.example.jobpostingcrawler.scheduler.service.CrawlCacheService;
 import org.example.jobpostingcrawler.scheduler.service.CrawlQueueService;
 import org.example.jobpostingcrawler.storage.CrawledUrlService;
+import org.example.jobpostingcrawler.utils.JobPostingHasher;
 import org.example.jobpostingcrawler.utils.UrlUtils;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
@@ -179,6 +180,19 @@ public class CrawlWorker implements SmartLifecycle {
             return false;
         }
 
+        // Drained first: it only ever holds what the backend's nightly batch pushed, so it empties quickly and the
+        // discovery frontier below gets the rest of the pool's time, same as before this existed.
+        Optional<String> recrawlUrl = queueService.popRecrawl();
+        if (recrawlUrl.isPresent()) {
+            activeWorkers.incrementAndGet();
+            try {
+                handleRecrawl(recrawlUrl.get());
+            } finally {
+                activeWorkers.decrementAndGet();
+            }
+            return true;
+        }
+
         Optional<CrawlUrl> next = queueService.pop();
         if (next.isEmpty()) {
             return false;
@@ -223,7 +237,7 @@ public class CrawlWorker implements SmartLifecycle {
                 log.info("Extract job by url: {}", url);
                 JobPosting jobPosting = jobPostingExtractor.extract(document, url);
                 if (jobPosting != null) {
-                    crawledUrlService.save(url, jobPosting.getExpiredDate());
+                    crawledUrlService.save(url, JobPostingHasher.hash(jobPosting), jobPosting.getExpiredDate());
                     cacheService.markSeenJob(url);
                     jobPostingPublisher.push(jobPosting);
                     counter(JOBS_EXTRACTED, url).increment();
@@ -254,6 +268,60 @@ public class CrawlWorker implements SmartLifecycle {
             return true;
         } finally {
             activeWorkers.decrementAndGet();
+        }
+    }
+
+    /**
+     * A posting already on file, re-fetched at the backend's request (see RecrawlRequestListener). Unlike
+     * {@link #crawlOnce()} this never checks {@link CrawlCacheService#isSeen}: revisiting a known url is the point.
+     * A transient failure (network, browser, a non-404 status) is simply dropped; the backend will ask again at the
+     * posting's next scheduled check, since it only advances that schedule once it hears back.
+     */
+    private void handleRecrawl(String url) throws InterruptedException {
+        domainDelayService.await(url);
+
+        Document document;
+        try {
+            document = fetcher.getDocument(url);
+        } catch (FetchException e) {
+            if (e.getStatusCode() == 404 || e.getStatusCode() == 410) {
+                onRecrawlMiss(url);
+            } else {
+                log.debug("(handleRecrawl) transient fetch error url={} status={}", url, e.getStatusCode());
+            }
+            return;
+        } catch (PlaywrightException e) {
+            log.debug("(handleRecrawl) browser error url={}: {}", url, e.getMessage());
+            fetcher.recoverFromFailure(e);
+            return;
+        }
+
+        if (!isJobPageUrl(url)) {
+            // The source redirected its own posting url elsewhere: as good as a 404 for this purpose.
+            onRecrawlMiss(url);
+            return;
+        }
+
+        JobPosting jobPosting = jobPostingExtractor.extract(document, url);
+        if (jobPosting == null) {
+            onRecrawlMiss(url);
+            return;
+        }
+
+        boolean changed = crawledUrlService.recordRecrawlSuccess(url, JobPostingHasher.hash(jobPosting), jobPosting.getExpiredDate());
+        if (changed) {
+            log.info("(handleRecrawl) content changed url={}", url);
+            jobPostingPublisher.push(jobPosting);
+        } else {
+            log.debug("(handleRecrawl) unchanged url={}", url);
+        }
+    }
+
+    private void onRecrawlMiss(String url) {
+        int misses = crawledUrlService.recordRecrawlMiss(url);
+        log.info("(handleRecrawl) miss url={} count={}", url, misses);
+        if (misses >= 3) {
+            jobPostingPublisher.pushRemoved(url);
         }
     }
 
