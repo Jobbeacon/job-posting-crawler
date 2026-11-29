@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Luồng nghiệp vụ Recrawl Job</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mermaid/10.9.1/mermaid.min.js"></script>
+<style>
+  :root {
+    --bg: #fafafa;
+    --surface: #ffffff;
+    --surface-2: #f4f5f9;
+    --border: #e7e8ef;
+    --fg: #15162a;
+    --muted: #666b7a;
+    --accent: #4f46e5;
+    --accent-soft: #eef0ff;
+    --blue: #3b82f6;   --blue-bg: #eaf1ff;   --blue-ink:#1e3a8a;
+    --peach:#f0960f;   --peach-bg:#fff2e0;   --peach-ink:#7c4a03;
+    --green:#16a34a;   --green-bg:#e9f9ef;   --green-ink:#14532d;
+    --pink: #db2777;   --pink-bg: #fdf0f7;   --pink-ink:#831843;
+    --shadow: 0 1px 2px rgba(20,20,40,.04), 0 8px 24px rgba(20,20,40,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#0d0e16; --surface:#14151f; --surface-2:#1a1b28; --border:#272838;
+      --fg:#edeef5; --muted:#9499ab; --accent:#8b85ff; --accent-soft:#1e1c3a;
+      --blue:#60a5fa; --blue-bg:#152238; --blue-ink:#bfdbfe;
+      --peach:#fbbf53; --peach-bg:#2a2112; --peach-ink:#fde3b0;
+      --green:#4ade80; --green-bg:#122a1c; --green-ink:#bbf7d0;
+      --pink:#f472b6; --pink-bg:#2a1322; --pink-ink:#fbcfe8;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 28px rgba(0,0,0,.4);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--fg);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    line-height:1.65; -webkit-font-smoothing:antialiased;
+  }
+  h1, h2, h3 { font-family: 'Space Grotesk', 'Inter', sans-serif; letter-spacing:-0.01em; }
+  code, pre, .mono { font-family: 'IBM Plex Mono', monospace; }
+
+  .hero {
+    background: linear-gradient(135deg, var(--accent-soft), var(--bg) 70%);
+    border-bottom: 1px solid var(--border);
+    padding: 64px 24px 48px;
+  }
+  .hero-inner { max-width: 1160px; margin:0 auto; }
+  .eyebrow {
+    display:inline-block; font-size:12px; font-weight:600; letter-spacing:.08em; text-transform:uppercase;
+    color: var(--accent); background: var(--surface); border:1px solid var(--border);
+    padding:4px 12px; border-radius:999px; margin-bottom:16px;
+  }
+  h1 { font-size: clamp(28px, 4vw, 38px); margin:0 0 14px; font-weight:700; }
+  .subtitle { color: var(--muted); font-size:16px; max-width: 680px; margin:0 0 24px; }
+  .legend { display:flex; flex-wrap:wrap; gap:10px; }
+  .pill {
+    display:inline-flex; align-items:center; gap:7px; font-size:13px; font-weight:500;
+    background: var(--surface); border:1px solid var(--border); border-radius:999px; padding:6px 14px; color: var(--fg);
+  }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; }
+
+  .layout { max-width:1160px; margin:0 auto; padding: 40px 24px 96px; display:grid; grid-template-columns: 220px 1fr; gap:48px; align-items:start; }
+  nav.toc {
+    position: sticky; top: 24px; display:flex; flex-direction:column; gap:2px;
+    background: var(--surface); border:1px solid var(--border); border-radius:14px; padding:14px; box-shadow: var(--shadow);
+  }
+  nav.toc a {
+    color: var(--muted); text-decoration:none; font-size:14px; font-weight:500; padding:9px 12px; border-radius:9px;
+    display:flex; align-items:center; gap:8px; transition: background .15s, color .15s;
+  }
+  nav.toc a:hover { background: var(--surface-2); color: var(--fg); }
+  nav.toc .num {
+    display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; border-radius:50%;
+    background: var(--accent-soft); color: var(--accent); font-size:11px; font-weight:700; flex:none;
+  }
+
+  main { min-width:0; }
+  section { margin-bottom: 64px; scroll-margin-top: 24px; }
+  section:last-child { margin-bottom:0; }
+  .section-head { display:flex; align-items:center; gap:12px; margin-bottom:18px; }
+  .badge {
+    display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:10px;
+    background: var(--accent-soft); color: var(--accent); font-weight:700; font-size:15px; flex:none;
+  }
+  h2 { font-size:21px; margin:0; font-weight:600; }
+
+  .card {
+    background: var(--surface); border:1px solid var(--border); border-radius:16px;
+    padding:22px; box-shadow: var(--shadow); overflow-x:auto;
+  }
+  .diagram-card { background:#ffffff; border-radius:16px; }
+
+  table { border-collapse: collapse; width:100%; font-size:14px; }
+  th, td { padding:11px 14px; text-align:left; vertical-align:top; border-bottom:1px solid var(--border); }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color: var(--muted); font-weight:600; }
+  tbody tr:last-child td { border-bottom:none; }
+  .status-pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+  .status-removed { background: var(--pink-bg); color: var(--pink-ink); }
+
+  pre.formula {
+    background: var(--surface-2); border:1px solid var(--border); border-radius:12px;
+    padding:20px; font-size:13px; overflow-x:auto; white-space:pre-wrap; color: var(--fg);
+  }
+  .note { color: var(--muted); font-size:14px; margin:14px 2px 0; }
+  .note strong { color: var(--fg); }
+
+  footer { max-width:1160px; margin:0 auto; padding:0 24px 56px; color:var(--muted); font-size:13px; }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    nav.toc { position:static; flex-direction:row; overflow-x:auto; gap:6px; }
+    nav.toc a { white-space:nowrap; }
+  }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="hero-inner">
+    <span class="eyebrow">JobBeacon · Đồ án tốt nghiệp</span>
+    <h1>Luồng nghiệp vụ Recrawl Job</h1>
+    <p class="subtitle">Vòng lặp tái crawl mỗi đêm (bắt đầu 00h00): quét hết hạn tự khai, so sánh nội dung, và cập nhật hoặc gỡ các job đã crawl từ trước.</p>
+    <div class="legend">
+      <span class="pill"><span class="dot" style="background:var(--blue)"></span>Luồng kiểm tra chuẩn</span>
+      <span class="pill"><span class="dot" style="background:var(--peach)"></span>Lỗi fetch / thử lại</span>
+      <span class="pill"><span class="dot" style="background:var(--green)"></span>Phát hiện thay đổi, cập nhật</span>
+      <span class="pill"><span class="dot" style="background:var(--pink)"></span>Xác nhận gỡ bỏ, kết thúc</span>
+    </div>
+  </div>
+</div>
+
+<div class="layout">
+  <nav class="toc">
+    <a href="#flow"><span class="num">1</span>Vòng lặp Recrawl</a>
+    <a href="#backoff-table"><span class="num">2</span>Lịch backoff</a>
+    <a href="#state-machine"><span class="num">3</span>Vòng đời trạng thái</a>
+    <a href="#backoff-engine"><span class="num">4</span>Backoff Engine</a>
+    <a href="#communication"><span class="num">5</span>Giao tiếp BE ⇄ Crawler</a>
+    <a href="#explain"><span class="num">i</span>Giải thích luồng</a>
+  </nav>
+
+  <main>
+    <section id="flow">
+      <div class="section-head"><span class="badge">①</span><h2>Vòng lặp Recrawl</h2></div>
+      <div class="card diagram-card">
+<pre class="mermaid">
+flowchart TD
+    subgraph night["Mỗi đêm, bắt đầu 00h00"]
+    direction TB
+    A["Expiry Sweep (thuần DB)<br/>ACTIVE, expiredDate đã qua hôm nay?<br/>→ status=EXPIRED, status_since=now()"] --> B["job_source_mapping<br/>SELECT next_recrawl_at ≤ hôm nay"]
+    B --> C["RecrawlScheduler<br/>push URL vào ZSet crawler:url:recrawl"]
+    end
+    C --> D["RecrawlWorker<br/>fetch URL trực tiếp (bỏ qua isSeen)"]
+    N["Worker dùng CHUNG pool với Discovery:<br/>00h–05h ưu tiên recrawl queue;<br/>ngoài khung giờ quay lại discovery queue"] -.-> D
+    D --> E{"Fetch thành công?"}
+    E -- Không --> F["consecutive_miss_count += 1"]
+    F --> G{"miss_count ≥ 3 liên tiếp?"}
+    G -- Không --> H["Giữ nguyên tier,<br/>hẹn thử lại +1 đêm"]
+    G -- Có --> I["Publish JOB_REMOVED"]
+    I --> J["Job.status = REMOVED<br/>(ẩn tìm kiếm, giữ dữ liệu)"]
+    E -- Có --> K["Tính content_hash mới,<br/>so với hash đã lưu"]
+    K --> L{"Hash / expiredDate đổi?"}
+    L -- Không --> M["Không publish gì<br/>→ gọi Backoff Engine"]
+    L -- Có --> O["Publish update message<br/>crawledAt = now()"]
+    O --> P["BE: update field-by-field (đã có)<br/>status=ACTIVE, status_since=now()<br/>→ gọi Backoff Engine (age=0)"]
+
+    classDef blue fill:#dbeafe,stroke:#3b82f6,color:#1e3a5f;
+    classDef peach fill:#fde3cf,stroke:#f59e0b,color:#7c4a03;
+    classDef green fill:#dcfce7,stroke:#22c55e,color:#14532d;
+    classDef pink fill:#fce7f3,stroke:#ec4899,color:#831843;
+    class A,B,C,D,N blue
+    class F,G,H peach
+    class I,J pink
+    class K,L,M,O,P green
+</pre>
+      </div>
+    </section>
+
+    <section id="backoff-table">
+      <div class="section-head"><span class="badge">②</span><h2>Lịch backoff recrawl</h2></div>
+      <div class="card">
+        <table>
+          <thead><tr><th>Trạng thái / tuổi job</th><th>Tần suất recrawl</th></tr></thead>
+          <tbody>
+            <tr><td>ACTIVE, 0–3 ngày</td><td>Mỗi đêm</td></tr>
+            <tr><td>ACTIVE, 3–14 ngày</td><td>Cách 2 đêm</td></tr>
+            <tr><td>ACTIVE, 14–30 ngày / qua expiredDate → EXPIRED</td><td>Cách 5 đêm</td></tr>
+            <tr><td>EXPIRED, &gt; 60 ngày không đổi</td><td>Cách 14 đêm (long-tail)</td></tr>
+            <tr><td>REMOVED (xác nhận ≥ 3 lần)</td><td><span class="status-pill status-removed">Dừng tự động, chỉ thủ công</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="state-machine">
+      <div class="section-head"><span class="badge">③</span><h2>Vòng đời trạng thái Job</h2></div>
+      <div class="card diagram-card">
+<pre class="mermaid">
+stateDiagram-v2
+    [*] --> ACTIVE
+    ACTIVE --> EXPIRED: qua expiredDate
+    EXPIRED --> ACTIVE: hash đổi / gia hạn
+    EXPIRED --> REMOVED: miss_count ≥ 3 (404/gỡ)
+    REMOVED --> [*]
+</pre>
+      </div>
+      <p class="note">REMOVED là trạng thái cuối: dừng recrawl tự động hoàn toàn, chỉ recrawl lại khi admin bấm thủ công.</p>
+    </section>
+
+    <section id="backoff-engine">
+      <div class="section-head"><span class="badge">④</span><h2>Backoff Engine (logic dùng chung)</h2></div>
+      <pre class="formula">age_days = DATEDIFF(CURRENT_DATE, status_since::date)   // tính theo ngày lịch, không theo giờ
+
+function pick_tier(status, age_days):
+    if status == REMOVED:        return null            // dừng, không lập lịch nữa
+    if status == ACTIVE:
+        if age_days &lt;= 3:        return 1   // ngày
+        if age_days &lt;= 14:       return 2
+        return 5                              // 14–30+ (fallback khi không có expiredDate)
+    if status == EXPIRED:
+        if age_days &lt;= 60:       return 5
+        return 14                             // long-tail
+
+tier = pick_tier(status, age_days)
+next_recrawl_at = (tier == null) ? null : CURRENT_DATE + tier   // ghi đè job_source_mapping</pre>
+      <p class="note">Được gọi từ 3 nơi: sau Expiry Sweep vừa chuyển EXPIRED · sau nhánh <strong>hash không đổi</strong> · sau nhánh <strong>hash đổi → reset status_since</strong>. Nhánh miss chưa đủ 3 lần KHÔNG gọi engine này, chỉ hẹn thử lại ngắn hạn.</p>
+    </section>
+
+    <section id="communication">
+      <div class="section-head"><span class="badge">⑤</span><h2>Giao tiếp BE ⇄ Crawler (qua RabbitMQ)</h2></div>
+      <div class="card diagram-card">
+<pre class="mermaid">
+sequenceDiagram
+    participant BE as BE (Jobbeacon-be)
+    participant MQ as RabbitMQ
+    participant CR as Crawler (job-posting-crawler)
+
+    Note over BE: Expiry Sweep (thuần DB)<br/>ACTIVE và expiredDate đã qua → EXPIRED
+    BE->>BE: SELECT job_source_mapping<br/>WHERE next_recrawl_at ≤ today
+    BE->>MQ: publish exchange "recrawl-request" (mới)<br/>1 message / URL
+    MQ->>CR: consume (RecrawlRequestListener, mới)
+    CR->>CR: push vào Redis ZSet nội bộ<br/>CrawlWorker fetch lại (tái dùng pipeline cũ)<br/>tính content_hash, consecutive_miss_count
+
+    alt Hash đổi
+        CR->>MQ: publish exchange "job-posting" (đã có sẵn)
+        MQ->>BE: consume (JobPostingListener, đã có)
+        BE->>BE: applyPosting: update field-by-field
+    else Miss ≥ 3 liên tiếp
+        CR->>MQ: publish exchange "job-removed" (mới)
+        MQ->>BE: consume (JobRemovedListener, mới)
+        BE->>BE: status = REMOVED
+    else Không đổi / miss chưa đủ
+        CR->>CR: không publish gì, chỉ cập nhật state nội bộ
+    end
+
+    BE->>BE: Backoff Engine: reset status_since nếu có update<br/>tính lại next_recrawl_at
+</pre>
+      </div>
+      <p class="note">BE sở hữu toàn bộ lịch trình (status, status_since, next_recrawl_at). Crawler chỉ nhận lệnh "recrawl URL này" và báo kết quả — không cần biết gì về tier/backoff.</p>
+    </section>
+
+    <section id="explain">
+      <div class="section-head"><span class="badge">i</span><h2>Giải thích luồng</h2></div>
+      <div class="card">
+        <ol class="explain" style="margin:0; padding-left:20px;">
+          <li style="margin-bottom:16px;"><strong>Trigger</strong>: Mỗi đêm (bắt đầu 00h00), RecrawlScheduler quét bảng job_source_mapping, tìm các job có next_recrawl_at ≤ hôm nay và đẩy URL của chúng vào một hàng đợi riêng (crawler:url:recrawl), tách biệt với hàng đợi discovery (tìm job mới) đang chạy 24/24.</li>
+          <li style="margin-bottom:16px;"><strong>Fetch lại</strong>: RecrawlWorker lấy từng URL, fetch trực tiếp trang nguồn — cố tình bỏ qua Bloom filter isSeen(), vì lần này mục đích là ghé lại một URL đã biết, không phải lọc trùng.</li>
+          <li style="margin-bottom:16px;"><strong>Job đã bị gỡ?</strong>: Nếu fetch lỗi (404, timeout, hoặc trang báo hết hạn), chỉ tăng consecutive_miss_count thay vì kết luận ngay. Chỉ khi thất bại liên tiếp ≥ 3 lần mới chắc chắn job đã gỡ thật (tránh báo sai do site rớt mạng tạm thời) → gửi message JOB_REMOVED, backend set status = REMOVED: ẩn khỏi tìm kiếm nhưng vẫn giữ nguyên dữ liệu.</li>
+          <li style="margin-bottom:16px;"><strong>Job còn sống, có đổi không?</strong>: Nếu fetch thành công, tính content_hash của nội dung mới rồi so với hash đã lưu. Hash giống → không publish gì, chỉ gọi Backoff Engine để tính next_recrawl_at kế tiếp. Hash khác (nội dung được sửa, hoặc expiredDate được gia hạn) → publish update message, backend áp dụng đúng logic update field-by-field sẵn có, đồng thời set status = ACTIVE, status_since = now() rồi gọi Backoff Engine với age = 0.</li>
+          <li style="margin-bottom:16px;"><strong>Vòng đời trạng thái</strong>: Job luôn bắt đầu ACTIVE. Quá expiredDate mà chưa xác nhận gỡ → chuyển EXPIRED nhưng KHÔNG dừng recrawl, chỉ kiểm tra thưa hơn — đây chính là cách xử lý trường hợp nhà tuyển dụng gia hạn: nếu phát hiện đổi khi đang EXPIRED, job tự động quay lại ACTIVE. Chỉ khi vào REMOVED (xác nhận gỡ thật) mới dừng recrawl tự động hoàn toàn, chỉ recrawl lại khi admin bấm thủ công.</li>
+          <li style="margin-bottom:16px;"><strong>Expiry Sweep và Backoff Engine (dùng chung)</strong>: Trước khi chọn job để recrawl, một bước sweep thuần DB (không cần fetch) chuyển các job ACTIVE đã quá expiredDate sang EXPIRED và reset status_since = now(). Việc tính tuổi hiện tại (age = today − status_since) và tra tier để ra next_recrawl_at được gói thành một Backoff Engine dùng chung, gọi lại từ 3 nơi: sau sweep vừa chuyển EXPIRED, sau nhánh hash không đổi, và sau nhánh hash đổi.</li>
+          <li><strong>Dùng chung worker với discovery</strong>: RecrawlWorker và discovery worker (tìm job mới, seed-interval 30 phút, chạy liên tục) dùng chung một pool. Trong khung giờ 00h–05h, pool ưu tiên rút cạn hàng đợi recrawl trước; ngoài khung giờ đó hoặc khi hàng đợi recrawl đã rỗng, worker quay về xử lý hàng đợi discovery như bình thường — tránh hai luồng giành tài nguyên và rate-limit cùng domain cùng lúc.</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+</div>
+
+<footer>Xuất từ whiteboard thiết kế nghiệp vụ Recrawl Job — JobBeacon.</footer>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'base',
+    themeVariables: {
+      background: '#ffffff',
+      primaryTextColor: '#15162a',
+      lineColor: '#64748b',
+      fontFamily: 'Inter, sans-serif',
+      fontSize: '14px'
+    },
+    securityLevel: 'loose'
+  });
+</script>
+</body>
+</html>
