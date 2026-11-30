@@ -30,7 +30,10 @@ public record CrawlerProperties(
       boolean enabled,
       int poolSize,
       Duration idleInterval,
-      int maxDepth
+      int maxDepth,
+      // A separate, small pool so a recrawl never waits behind an in-flight discovery fetch (which can take tens of
+      // seconds): see CrawlWorker.runRecrawlLoop.
+      int recrawlPoolSize
   ) {
   }
 

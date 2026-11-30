@@ -91,7 +91,7 @@ class CrawlWorkerShutdownTest {
         CrawlerProperties properties = new CrawlerProperties(
                 new CrawlerProperties.SchedulerProperties(false, Duration.ofMinutes(30)),
                 new CrawlerProperties.DedupProperties(Duration.ofDays(7), "test-bloom-filter"),
-                new CrawlerProperties.WorkerProperties(true, 1, Duration.ofMillis(40), 2),
+                new CrawlerProperties.WorkerProperties(true, 1, Duration.ofMillis(40), 2, 1),
                 new CrawlerProperties.RabbitProperties("ex", "q", "rk"),
                 List.of()
         );

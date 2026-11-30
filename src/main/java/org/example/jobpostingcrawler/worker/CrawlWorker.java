@@ -15,6 +15,7 @@ import org.example.jobpostingcrawler.model.JobPosting;
 import org.example.jobpostingcrawler.scheduler.service.CrawlCacheService;
 import org.example.jobpostingcrawler.scheduler.service.CrawlQueueService;
 import org.example.jobpostingcrawler.storage.CrawledUrlService;
+import org.example.jobpostingcrawler.utils.JobPostingHasher;
 import org.example.jobpostingcrawler.utils.UrlUtils;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
@@ -54,7 +55,11 @@ public class CrawlWorker implements SmartLifecycle {
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicInteger activeWorkers = new AtomicInteger(0);
+    private final AtomicInteger activeRecrawlWorkers = new AtomicInteger(0);
     private ExecutorService executor;
+    // Separate pool so a recrawl never waits behind an in-flight discovery fetch (which can take tens of seconds):
+    // see runRecrawlLoop.
+    private ExecutorService recrawlExecutor;
     private Set<String> allowedDomains = Set.of();
     // Browser failures per URL since its last successful fetch; in memory only, so a restart resets them.
     private final Map<String, Integer> fetchAttempts = new ConcurrentHashMap<>();
@@ -73,6 +78,12 @@ public class CrawlWorker implements SmartLifecycle {
                 .register(meterRegistry);
         Gauge.builder("crawler.queue.size", queueService, service -> (double) service.size())
                 .description("Number of URLs pending in the crawl frontier")
+                .register(meterRegistry);
+        Gauge.builder("crawler.recrawl.workers.active", activeRecrawlWorkers, AtomicInteger::get)
+                .description("Number of recrawl workers currently processing a url")
+                .register(meterRegistry);
+        Gauge.builder("crawler.recrawl.queue.size", queueService, service -> (double) service.sizeRecrawl())
+                .description("Number of urls pending recrawl")
                 .register(meterRegistry);
     }
 
@@ -101,6 +112,14 @@ public class CrawlWorker implements SmartLifecycle {
             int workerId = i;
             executor.submit(() -> runCrawlLoop(workerId));
         }
+
+        int recrawlPoolSize = properties.worker().recrawlPoolSize();
+        recrawlExecutor = Executors.newFixedThreadPool(recrawlPoolSize);
+        log.info("Starting recrawl worker pool with {} threads", recrawlPoolSize);
+        for (int i = 0; i < recrawlPoolSize; i++) {
+            int workerId = i;
+            recrawlExecutor.submit(() -> runRecrawlLoop(workerId));
+        }
     }
 
     @Override
@@ -108,13 +127,18 @@ public class CrawlWorker implements SmartLifecycle {
         if (!running.compareAndSet(true, false)) {
             return;
         }
-        if (executor == null) {
+        shutdown(executor, "Crawl worker pool");
+        shutdown(recrawlExecutor, "Recrawl worker pool");
+    }
+
+    private void shutdown(ExecutorService pool, String name) {
+        if (pool == null) {
             return;
         }
-        executor.shutdownNow();
+        pool.shutdownNow();
         try {
-            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
-                log.warn("Crawl worker pool did not terminate in time");
+            if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
+                log.warn("{} did not terminate in time", name);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -165,6 +189,59 @@ public class CrawlWorker implements SmartLifecycle {
             fetcher.closeForCurrentThread();
         }
         log.info("Crawl worker {} stopped", workerId);
+    }
+
+    /** Mirrors {@link #runCrawlLoop}, but over its own pool and queue so discovery's fetches never delay it. */
+    private void runRecrawlLoop(int workerId) {
+        Thread.currentThread().setName("recrawl-worker-" + workerId);
+        log.info("Recrawl worker {} started", workerId);
+        Duration idle = properties.worker().idleInterval();
+        try {
+            while (running.get() && !Thread.currentThread().isInterrupted()) {
+                try {
+                    boolean processed = recrawlOnce();
+                    if (!processed) {
+                        sleepIfRunning(idle);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                } catch (Exception e) {
+                    if (!running.get() || Thread.currentThread().isInterrupted()) {
+                        log.debug("Recrawl worker {} exiting during shutdown", workerId);
+                        break;
+                    }
+                    log.error("Recrawl worker {} failed a cycle", workerId, e);
+                    countError(null, "cycle");
+                    try {
+                        sleepIfRunning(idle);
+                    } catch (InterruptedException interruptedException) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        } finally {
+            fetcher.closeForCurrentThread();
+        }
+        log.info("Recrawl worker {} stopped", workerId);
+    }
+
+    private boolean recrawlOnce() throws InterruptedException {
+        if (!running.get()) {
+            return false;
+        }
+        Optional<String> recrawlUrl = queueService.popRecrawl();
+        if (recrawlUrl.isEmpty()) {
+            return false;
+        }
+        activeRecrawlWorkers.incrementAndGet();
+        try {
+            handleRecrawl(recrawlUrl.get());
+        } finally {
+            activeRecrawlWorkers.decrementAndGet();
+        }
+        return true;
     }
 
     private void sleepIfRunning(Duration idle) throws InterruptedException {
@@ -223,7 +300,7 @@ public class CrawlWorker implements SmartLifecycle {
                 log.info("Extract job by url: {}", url);
                 JobPosting jobPosting = jobPostingExtractor.extract(document, url);
                 if (jobPosting != null) {
-                    crawledUrlService.save(url, jobPosting.getExpiredDate());
+                    crawledUrlService.save(url, JobPostingHasher.hash(jobPosting), jobPosting.getExpiredDate());
                     cacheService.markSeenJob(url);
                     jobPostingPublisher.push(jobPosting);
                     counter(JOBS_EXTRACTED, url).increment();
@@ -254,6 +331,62 @@ public class CrawlWorker implements SmartLifecycle {
             return true;
         } finally {
             activeWorkers.decrementAndGet();
+        }
+    }
+
+    /**
+     * A posting already on file, re-fetched at the backend's request (see RecrawlRequestListener). Unlike
+     * {@link #crawlOnce()} this never checks {@link CrawlCacheService#isSeen}: revisiting a known url is the point.
+     * A transient failure (network, browser, a non-404 status) is simply dropped; the backend will ask again at the
+     * posting's next scheduled check, since it only advances that schedule once it hears back.
+     */
+    private void handleRecrawl(String url) throws InterruptedException {
+        domainDelayService.await(url);
+
+        Document document;
+        try {
+            document = fetcher.getDocument(url);
+        } catch (FetchException e) {
+            if (e.getStatusCode() == 404 || e.getStatusCode() == 410) {
+                onRecrawlMiss(url);
+            } else {
+                log.warn("(handleRecrawl) transient fetch error url={} status={}, will retry next cycle", url, e.getStatusCode());
+                countError(url, "http");
+            }
+            return;
+        } catch (PlaywrightException e) {
+            log.warn("(handleRecrawl) browser error url={}, will retry next cycle: {}", url, e.getMessage());
+            countError(url, "browser");
+            fetcher.recoverFromFailure(e);
+            return;
+        }
+
+        if (!isJobPageUrl(url)) {
+            // The source redirected its own posting url elsewhere: as good as a 404 for this purpose.
+            onRecrawlMiss(url);
+            return;
+        }
+
+        JobPosting jobPosting = jobPostingExtractor.extract(document, url);
+        if (jobPosting == null) {
+            onRecrawlMiss(url);
+            return;
+        }
+
+        boolean changed = crawledUrlService.recordRecrawlSuccess(url, JobPostingHasher.hash(jobPosting), jobPosting.getExpiredDate());
+        if (changed) {
+            log.info("(handleRecrawl) content changed url={}", url);
+            jobPostingPublisher.push(jobPosting);
+        } else {
+            log.info("(handleRecrawl) unchanged url={}", url);
+        }
+    }
+
+    private void onRecrawlMiss(String url) {
+        int misses = crawledUrlService.recordRecrawlMiss(url);
+        log.info("(handleRecrawl) miss url={} count={}", url, misses);
+        if (misses >= 3) {
+            jobPostingPublisher.pushRemoved(url);
         }
     }
 

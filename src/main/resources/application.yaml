@@ -108,6 +108,9 @@ crawler:
     pool-size: ${CRAWLER_WORKER_POOL_SIZE:5}
     idle-interval: 5s
     max-depth: ${CRAWLER_MAX_DEPTH:5}
+    # Separate pool so a recrawl (see CrawlWorker.runRecrawlLoop) never waits behind an in-flight discovery fetch.
+    # Nightly volume is small and bursty, not sustained, so this stays low even when pool-size above is raised.
+    recrawl-pool-size: ${CRAWLER_RECRAWL_POOL_SIZE:1}
 
   dedup:
     non-job-dedup-ttl: 7d
@@ -117,6 +120,14 @@ crawler:
     exchange: job-posting
     queue: job-posting.parsed
     routing-key: job-posting.parsed
+
+  # Recrawling a posting already on file, requested by the backend (com.jobbeacon.recrawl.RecrawlScheduler) and
+  # reported back over job-posting (changed) or job-removed (gone) below. See CrawlWorker.handleRecrawl.
+  recrawl:
+    request-queue: ${RECRAWL_REQUEST_QUEUE:recrawl-request.queue}
+    removed-exchange: ${JOB_REMOVED_EXCHANGE:job-removed}
+    removed-queue: ${JOB_REMOVED_QUEUE:job-removed.queue}
+    removed-routing-key: ${JOB_REMOVED_ROUTING_KEY:job-removed}
 
   sources:
     - name: TOPCV

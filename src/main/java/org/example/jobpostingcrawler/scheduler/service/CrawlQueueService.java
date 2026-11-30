@@ -14,4 +14,11 @@ public interface CrawlQueueService {
   Optional<CrawlUrl> pop();
 
   long size();
+
+  /** A url the backend already knows about and wants fetched again, separate from the discovery frontier above. */
+  boolean pushRecrawl(String url);
+
+  Optional<String> popRecrawl();
+
+  long sizeRecrawl();
 }

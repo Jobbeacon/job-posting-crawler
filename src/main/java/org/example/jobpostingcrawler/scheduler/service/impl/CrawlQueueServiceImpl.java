@@ -21,6 +21,7 @@ public class CrawlQueueServiceImpl implements CrawlQueueService {
   private final StringRedisTemplate redisTemplate;
 
   private static final String PENDING_KEY = "crawler:url:pending";
+  private static final String RECRAWL_KEY = "crawler:url:recrawl";
 
   @Override
   public boolean push(CrawlUrl crawlUrl) {
@@ -74,6 +75,32 @@ public class CrawlQueueServiceImpl implements CrawlQueueService {
   @Override
   public long size() {
     Long size = redisTemplate.opsForZSet().zCard(PENDING_KEY);
+    return size != null ? size : 0;
+  }
+
+  @Override
+  public boolean pushRecrawl(String url) {
+    log.debug("(pushRecrawl) push url to redis: {}", url);
+
+    Boolean added = redisTemplate.opsForZSet().add(RECRAWL_KEY, url, System.currentTimeMillis());
+
+    return Boolean.TRUE.equals(added);
+  }
+
+  @Override
+  public Optional<String> popRecrawl() {
+    Set<ZSetOperations.TypedTuple<String>> result = redisTemplate.opsForZSet().popMin(RECRAWL_KEY, 1);
+
+    if (result == null || result.isEmpty()) {
+      return Optional.empty();
+    }
+
+    return Optional.of(result.iterator().next().getValue());
+  }
+
+  @Override
+  public long sizeRecrawl() {
+    Long size = redisTemplate.opsForZSet().zCard(RECRAWL_KEY);
     return size != null ? size : 0;
   }
 }
