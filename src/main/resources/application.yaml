@@ -103,6 +103,9 @@ crawler:
     pool-size: ${CRAWLER_WORKER_POOL_SIZE:5}
     idle-interval: 5s
     max-depth: ${CRAWLER_MAX_DEPTH:5}
+    # Separate pool so a recrawl (see CrawlWorker.runRecrawlLoop) never waits behind an in-flight discovery fetch.
+    # Nightly volume is small and bursty, not sustained, so this stays low even when pool-size above is raised.
+    recrawl-pool-size: ${CRAWLER_RECRAWL_POOL_SIZE:1}
 
   dedup:
     non-job-dedup-ttl: 7d

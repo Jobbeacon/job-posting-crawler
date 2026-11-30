@@ -40,7 +40,7 @@ class CrawlWorkerPausedDomainTest {
 
         CrawlWorker worker = new CrawlWorker(
                 new CrawlerProperties(null, null,
-                        new CrawlerProperties.WorkerProperties(true, 1, Duration.ofMillis(20), 2), null,
+                        new CrawlerProperties.WorkerProperties(true, 1, Duration.ofMillis(20), 2, 1), null,
                         List.of(new CrawlerProperties.SourceProperties("TOPCV", true,
                                 List.of("https://www.topcv.vn/viec-lam"), "https://www.topcv.vn/viec-lam/", null))),
                 queue, cache, mock(CrawledUrlService.class), fetcher, mock(JobPostingExtractor.class),
