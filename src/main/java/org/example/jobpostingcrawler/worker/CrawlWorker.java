@@ -285,8 +285,7 @@ public class CrawlWorker implements SmartLifecycle {
                 document = fetcher.getDocument(url);
             } catch (FetchException e) {
                 fetchAttempts.remove(url);
-                log.warn("Fetch failed url={} status={}", e.getUrl(), e.getStatusCode());
-                countError(url, "http");
+                countFetchError(url, e.getStatusCode(), "Fetch failed url={} status={}");
                 return true;
             } catch (PlaywrightException e) {
                 handleBrowserFailure(crawlUrl, e);
@@ -350,8 +349,8 @@ public class CrawlWorker implements SmartLifecycle {
             if (e.getStatusCode() == 404 || e.getStatusCode() == 410) {
                 onRecrawlMiss(url);
             } else {
-                log.warn("(handleRecrawl) transient fetch error url={} status={}, will retry next cycle", url, e.getStatusCode());
-                countError(url, "http");
+                countFetchError(url, e.getStatusCode(),
+                        "(handleRecrawl) transient fetch error url={} status={}, will retry next cycle");
             }
             return;
         } catch (PlaywrightException e) {
@@ -423,6 +422,20 @@ public class CrawlWorker implements SmartLifecycle {
                         : "Number of job postings extracted, per domain")
                 .tag("domain", domain)
                 .register(meterRegistry);
+    }
+
+    /**
+     * HTTP 429 means the site throttles us: expected while crawling, so it is logged at INFO and counted as
+     * {@code rate_limited}, which the "Crawler lỗi nhiều" alert leaves out. Other statuses stay WARN + {@code http}.
+     */
+    private void countFetchError(String url, int statusCode, String message) {
+        if (statusCode == 429) {
+            log.info(message, url, statusCode);
+            countError(url, "rate_limited");
+        } else {
+            log.warn(message, url, statusCode);
+            countError(url, "http");
+        }
     }
 
     private void countError(String url, String type) {
