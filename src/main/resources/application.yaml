@@ -130,12 +130,12 @@ crawler:
     removed-routing-key: ${JOB_REMOVED_ROUTING_KEY:job-removed}
 
   sources:
-    - name: TOPCV
-      enabled: true
-      delay: 3s
-      job-page-url-prefix: https://www.topcv.vn/viec-lam/
-      seeds:
-        - https://www.topcv.vn/viec-lam
+#    - name: TOPCV
+#      enabled: true
+#      delay: 3s
+#      job-page-url-prefix: https://www.topcv.vn/viec-lam/
+#      seeds:
+#        - https://www.topcv.vn/viec-lam
 
     - name: ITVIEC
       enabled: true
