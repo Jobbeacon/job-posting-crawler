@@ -101,7 +101,7 @@ crawler:
 
   scheduler:
     enabled: true
-    seed-interval: 1d
+    seed-interval: ${CRAWLER_SEED_INTERVAL:30m}
 
   worker:
     enabled: true

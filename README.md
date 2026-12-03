@@ -35,6 +35,7 @@ Health: `http://localhost:8081/job-posting-crawler/actuator/health` (context pat
 | `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USERNAME`, `RABBITMQ_PASSWORD` | `localhost`, `5672`, `guest`, `guest` | Nơi publish tin |
 | `PROFILE_ACTIVE` | `local` | `application-local.yaml` ghi đè danh sách source |
 | `CRAWLER_WORKER_POOL_SIZE`, `CRAWLER_MAX_DEPTH` | `1`, `5` | Số luồng crawl, độ sâu link tối đa |
+| `CRAWLER_SEED_INTERVAL` | `30m` | Khoảng nghỉ giữa hai lần đẩy seed vào queue |
 | `PLAYWRIGHT_HEADLESS`, `PLAYWRIGHT_PROXIES` | `false`, trống | Trình duyệt của crawler |
 | `PLAYWRIGHT_SETTLE_TIME` | `10s` | Thời gian chờ script của trang sau khi tải |
 | `PLAYWRIGHT_BLOCK_RESOURCES` | `true` | Chặn tải ảnh, media, font để giảm CPU |
