@@ -1,5 +1,6 @@
 package org.example.jobpostingcrawler.extractor;
 
+import org.example.jobpostingcrawler.config.CrawlerProperties;
 import org.example.jobpostingcrawler.config.PlaywrightProperties;
 import org.example.jobpostingcrawler.exception.FetchException;
 import org.example.jobpostingcrawler.fetcher.Fetcher;
@@ -54,7 +55,8 @@ class UrlExtractorRelatedJobTest {
         ProxyProvider proxyProvider = new ProxyProvider(playwrightProperties);
         Document document;
         try {
-            document = new Fetcher(playwrightProperties, proxyProvider).getDocument(JOB_DETAIL_URL.trim());
+            document = new Fetcher(playwrightProperties, proxyProvider, null,
+                    new CrawlerProperties(null, null, null, null, null, null)).getDocument(JOB_DETAIL_URL.trim());
         } catch (FetchException e) {
             assumeTrue(e.getStatusCode() < 400 || e.getStatusCode() >= 500,
                     "Trang job không còn (HTTP " + e.getStatusCode() + "), thay JOB_DETAIL_URL rồi chạy lại");

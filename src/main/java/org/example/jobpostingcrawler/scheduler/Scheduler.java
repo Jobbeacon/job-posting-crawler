@@ -41,7 +41,7 @@ public class Scheduler {
         )
         // domain waiting for its first structure discovery: the coordinator pushes its seeds when done
         .filter(url -> {
-          boolean paused = configProvider.isPaused(DomainConfigProvider.domainKey(url));
+          boolean paused = !properties.usesHttp(url) && configProvider.isPaused(DomainConfigProvider.domainKey(url));
           if (paused) {
             log.info("(scheduleSeeds) skip {}: waiting for HTML structure discovery", url);
           }

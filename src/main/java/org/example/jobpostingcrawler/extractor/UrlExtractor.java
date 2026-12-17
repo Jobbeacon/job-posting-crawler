@@ -63,7 +63,8 @@ public class UrlExtractor {
         }
     }
 
-    private String normalize(String raw) {
+    /** The form under which a URL is queued and remembered: no query, fragment or trailing slash. Null if unusable. */
+    public String normalize(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
         }

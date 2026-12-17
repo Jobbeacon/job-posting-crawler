@@ -64,7 +64,8 @@ public class DomainDelayService {
     Long delayMs = domainDelayMap.get(domain);
     if (Objects.isNull(delayMs) || delayMs <= 0) return;
 
-    String proxyKey = proxyKey(proxyProvider.getProxyForCurrentThread());
+    // plain HTTP requests never go through a proxy, so they all share one schedule per domain
+    String proxyKey = proxyKey(properties.usesHttp(url) ? null : proxyProvider.getProxyForCurrentThread());
     String key = domain + "|" + proxyKey;
 
     Object lock = domainLocks.computeIfAbsent(key, k -> new Object());

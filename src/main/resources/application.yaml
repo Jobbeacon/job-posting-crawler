@@ -26,6 +26,12 @@ spring:
   application:
     name: job-posting-crawler
 
+  # Reading the sitemaps takes minutes and must not hold up the seeds.
+  task:
+    scheduling:
+      pool:
+        size: 2
+
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -102,6 +108,8 @@ crawler:
   scheduler:
     enabled: true
     seed-interval: ${CRAWLER_SEED_INTERVAL:30m}
+    sitemap-initial-delay: 1m
+    sitemap-interval: ${CRAWLER_SITEMAP_INTERVAL:6h}
 
   worker:
     enabled: true
@@ -111,6 +119,8 @@ crawler:
     # Separate pool so a recrawl (see CrawlWorker.runRecrawlLoop) never waits behind an in-flight discovery fetch.
     # Nightly volume is small and bursty, not sustained, so this stays low even when pool-size above is raised.
     recrawl-pool-size: ${CRAWLER_RECRAWL_POOL_SIZE:1}
+    # Workers of the `fetch-mode: http` sources: no Chromium, so cheap. 0 stops them (their queue is kept).
+    http-pool-size: ${CRAWLER_HTTP_POOL_SIZE:2}
 
   dedup:
     non-job-dedup-ttl: 7d
@@ -129,6 +139,10 @@ crawler:
     removed-queue: ${JOB_REMOVED_QUEUE:job-removed.queue}
     removed-routing-key: ${JOB_REMOVED_ROUTING_KEY:job-removed}
 
+  # fetch-mode: browser (default) renders the page in Chromium; http is a plain GET that obeys robots.txt, for sites whose
+  #   HTML already holds the JSON-LD JobPosting.
+  # sitemap: job urls are read from there instead of being found by following links.
+  #   last-files: of a sitemap index, read only its last files. max-age: skip entries with an older lastmod.
   sources:
 #    - name: TOPCV
 #      enabled: true
@@ -150,6 +164,9 @@ crawler:
       job-page-url-prefix: https://www.vietnamworks.com/
       seeds:
         - https://www.vietnamworks.com/tim-viec-lam
+      sitemap:
+        urls:
+          - https://www.vietnamworks.com/sitemap/jobs.xml
 
     - name: TOPDEV
       enabled: true
@@ -161,9 +178,11 @@ crawler:
     - name: CAREERLINK
       enabled: true
       delay: 1s
+      fetch-mode: http
       job-page-url-prefix: https://www.careerlink.vn/tim-viec-lam/
-      seeds:
-        - https://www.careerlink.vn/vieclam/list
+      sitemap:
+        urls:
+          - https://www.careerlink.vn/sitemaps/sitemap.xml.gz
 
     - name: VIECLAM24H
       enabled: true
@@ -178,6 +197,55 @@ crawler:
       job-page-url-prefix: https://glints.com/vn/opportunities/jobs/
       seeds:
         - https://glints.com/vn/opportunities/jobs/explore
+
+    - name: CAREERVIET
+      enabled: true
+      delay: 1s
+      fetch-mode: http
+      job-page-url-prefix: https://careerviet.vn/vi/tim-viec-lam/
+      sitemap:
+        urls:
+          - https://careerviet.vn/sitemap/sitemap.xml
+
+    - name: HOTELJOB
+      enabled: true
+      delay: 1s
+      fetch-mode: http
+      job-page-url-prefix: https://hoteljob.vn/viec-lam/
+      sitemap:
+        # p1 holds the newest 5000 jobs; p2 to p40 go back to 2011 and are expired.
+        urls:
+          - https://hoteljob.vn/tin-tuyen-dung-p1.xml
+        max-age: 60d
+
+    - name: YBOX
+      enabled: true
+      delay: 1s
+      fetch-mode: http
+      job-page-url-prefix: https://ybox.vn/tuyen-dung/
+      sitemap:
+        # New posts go to the last files; the first ones go back to 2015.
+        urls:
+          - https://ybox.vn/sitemap.xml
+        last-files: 3
+        max-age: 45d
+
+    - name: JOBOKO
+      enabled: true
+      delay: 1s
+      fetch-mode: http
+      job-page-url-prefix: https://vn.joboko.com/viec-lam-
+      seeds:
+        - https://vn.joboko.com/tim-viec-lam
+
+    # Off: answers 403 to the crawler on ordinary pages, no job came out of the trial run.
+    - name: 123JOB
+      enabled: false
+      delay: 1s
+      fetch-mode: http
+      job-page-url-prefix: https://123job.vn/viec-lam/
+      seeds:
+        - https://123job.vn/viec-lam
 
 eureka:
   client:

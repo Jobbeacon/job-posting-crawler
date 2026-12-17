@@ -63,8 +63,8 @@ class StructureDiscoveryCoordinatorTest {
         });
         CrawlerProperties crawler = new CrawlerProperties(null, null, null, null, List.of(
                 new CrawlerProperties.SourceProperties("TOPCV", true, List.of(SEED),
-                        "https://www.topcv.vn/viec-lam/", Duration.ZERO),
-                new CrawlerProperties.SourceProperties("OFF", false, List.of("https://off.vn"), null, null)));
+                        "https://www.topcv.vn/viec-lam/", Duration.ZERO, null, null),
+                new CrawlerProperties.SourceProperties("OFF", false, List.of("https://off.vn"), null, null, null, null)), null);
         coordinator = new StructureDiscoveryCoordinator(crawler, StructureDiscoveryProperties.defaults("key"),
                 repository, provider, service, queue,
                 () -> {
@@ -172,7 +172,7 @@ class StructureDiscoveryCoordinatorTest {
     void browserStartFailureIsAFailure() {
         StructureDiscoveryCoordinator broken = new StructureDiscoveryCoordinator(
                 new CrawlerProperties(null, null, null, null, List.of(new CrawlerProperties.SourceProperties(
-                        "TOPCV", true, List.of(SEED), "https://www.topcv.vn/viec-lam/", null))),
+                        "TOPCV", true, List.of(SEED), "https://www.topcv.vn/viec-lam/", null, null, null)), null),
                 StructureDiscoveryProperties.defaults("key"), repository, provider, service, queue,
                 () -> {
                     throw new IllegalStateException("Chromium missing");

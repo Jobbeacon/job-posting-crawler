@@ -5,6 +5,7 @@ import com.microsoft.playwright.options.Proxy;
 import com.microsoft.playwright.options.WaitUntilState;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.example.jobpostingcrawler.config.CrawlerProperties;
 import org.example.jobpostingcrawler.config.PlaywrightProperties;
 import org.example.jobpostingcrawler.exception.FetchException;
 import org.jsoup.Jsoup;
@@ -29,10 +30,25 @@ public class Fetcher {
 
     private final PlaywrightProperties properties;
     private final ProxyProvider proxyProvider;
+    private final HttpFetcher httpFetcher;
+    private final CrawlerProperties crawlerProperties;
 
     private final ThreadLocal<PlaywrightResources> resources = new ThreadLocal<>();
 
+    /** robots.txt is checked for the plain HTTP sources only. */
+    public boolean isDisallowed(String url) {
+        return crawlerProperties.usesHttp(url) && httpFetcher.isDisallowed(url);
+    }
+
+    /** True while a plain HTTP source is left alone after refusing us. */
+    public boolean isCoolingDown(String domain) {
+        return httpFetcher.isCoolingDown(domain);
+    }
+
     public Document getDocument(String url) {
+        if (crawlerProperties.usesHttp(url)) {
+            return httpFetcher.getDocument(url);
+        }
         Browser browser = getResources().browser;
         try (BrowserContext context = browser.newContext(
                 new Browser.NewContextOptions()

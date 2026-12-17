@@ -22,6 +22,7 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
 import org.jsoup.nodes.Document;
+import org.springframework.amqp.AmqpException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
@@ -34,6 +35,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 @Slf4j
 @Component
@@ -60,10 +62,13 @@ public class CrawlWorker implements SmartLifecycle {
     // Separate pool so a recrawl never waits behind an in-flight discovery fetch (which can take tens of seconds):
     // see runRecrawlLoop.
     private ExecutorService recrawlExecutor;
+    private ExecutorService httpExecutor;
     private Set<String> allowedDomains = Set.of();
     // Browser failures per URL since its last successful fetch; in memory only, so a restart resets them.
     private final Map<String, Integer> fetchAttempts = new ConcurrentHashMap<>();
     private static final int MAX_FETCH_ATTEMPTS = 3;
+    /** Nothing to read there: not found, gone, not an HTML page. */
+    private static final Set<Integer> GONE_STATUSES = Set.of(404, 410, 415);
 
     private static final String URLS_CRAWLED = "crawler.urls.crawled";
     private static final String JOBS_EXTRACTED = "crawler.jobs.extracted";
@@ -78,6 +83,9 @@ public class CrawlWorker implements SmartLifecycle {
                 .register(meterRegistry);
         Gauge.builder("crawler.queue.size", queueService, service -> (double) service.size())
                 .description("Number of URLs pending in the crawl frontier")
+                .register(meterRegistry);
+        Gauge.builder("crawler.http.queue.size", queueService, service -> (double) service.sizeHttp())
+                .description("Number of urls pending for the sources read with plain HTTP")
                 .register(meterRegistry);
         Gauge.builder("crawler.recrawl.workers.active", activeRecrawlWorkers, AtomicInteger::get)
                 .description("Number of recrawl workers currently processing a url")
@@ -110,7 +118,18 @@ public class CrawlWorker implements SmartLifecycle {
         log.info("Starting crawl worker pool with {} threads", poolSize);
         for (int i = 0; i < poolSize; i++) {
             int workerId = i;
-            executor.submit(() -> runCrawlLoop(workerId));
+            executor.submit(() -> runCrawlLoop("crawl-worker-" + workerId, queueService::pop));
+        }
+
+        int httpPoolSize = properties.worker().httpPoolSize();
+        if (httpPoolSize > 0) {
+            httpExecutor = Executors.newFixedThreadPool(httpPoolSize);
+            log.info("Starting http crawl worker pool with {} threads", httpPoolSize);
+            for (int i = 0; i < httpPoolSize; i++) {
+                int workerId = i;
+                httpExecutor.submit(() -> runCrawlLoop("http-worker-" + workerId,
+                        () -> queueService.popHttp(fetcher::isCoolingDown)));
+            }
         }
 
         int recrawlPoolSize = properties.worker().recrawlPoolSize();
@@ -128,6 +147,7 @@ public class CrawlWorker implements SmartLifecycle {
             return;
         }
         shutdown(executor, "Crawl worker pool");
+        shutdown(httpExecutor, "Http crawl worker pool");
         shutdown(recrawlExecutor, "Recrawl worker pool");
     }
 
@@ -156,14 +176,15 @@ public class CrawlWorker implements SmartLifecycle {
         return Integer.MAX_VALUE;
     }
 
-    private void runCrawlLoop(int workerId) {
-        Thread.currentThread().setName("crawl-worker-" + workerId);
-        log.info("Crawl worker {} started", workerId);
+    /** One loop for both kinds of workers; they only differ by the queue they take URLs from. */
+    private void runCrawlLoop(String name, Supplier<Optional<CrawlUrl>> queue) {
+        Thread.currentThread().setName(name);
+        log.info("Worker {} started", name);
         Duration idle = properties.worker().idleInterval();
         try {
             while (running.get() && !Thread.currentThread().isInterrupted()) {
                 try {
-                    boolean crawled = crawlOnce();
+                    boolean crawled = crawlOnce(queue);
                     if (!crawled) {
                         sleepIfRunning(idle);
                     }
@@ -172,10 +193,10 @@ public class CrawlWorker implements SmartLifecycle {
                     break;
                 } catch (Exception e) {
                     if (!running.get() || Thread.currentThread().isInterrupted()) {
-                        log.debug("Crawl worker {} exiting during shutdown", workerId);
+                        log.debug("Worker {} exiting during shutdown", name);
                         break;
                     }
-                    log.error("Crawl worker {} failed a cycle", workerId, e);
+                    log.error("Worker {} failed a cycle", name, e);
                     countError(null, "cycle");
                     try {
                         sleepIfRunning(idle);
@@ -188,7 +209,7 @@ public class CrawlWorker implements SmartLifecycle {
         } finally {
             fetcher.closeForCurrentThread();
         }
-        log.info("Crawl worker {} stopped", workerId);
+        log.info("Worker {} stopped", name);
     }
 
     /** Mirrors {@link #runCrawlLoop}, but over its own pool and queue so discovery's fetches never delay it. */
@@ -251,12 +272,12 @@ public class CrawlWorker implements SmartLifecycle {
         Thread.sleep(idle.toMillis());
     }
 
-    private boolean crawlOnce() throws InterruptedException {
+    private boolean crawlOnce(Supplier<Optional<CrawlUrl>> queue) throws InterruptedException {
         if (!running.get()) {
             return false;
         }
 
-        Optional<CrawlUrl> next = queueService.pop();
+        Optional<CrawlUrl> next = queue.get();
         if (next.isEmpty()) {
             return false;
         }
@@ -271,20 +292,28 @@ public class CrawlWorker implements SmartLifecycle {
                 return true;
             }
 
-            if (domainConfigProvider.isPaused(DomainConfigProvider.domainKey(url))) {
+            if (!properties.usesHttp(url) && domainConfigProvider.isPaused(DomainConfigProvider.domainKey(url))) {
                 // first structure discovery of the domain is pending: drop without marking it seen, the
                 // coordinator pushes the seeds again once it is done
                 log.debug("Skip url of a domain waiting for HTML structure discovery: {}", url);
                 return true;
             }
 
-            domainDelayService.await(url);
-
             Document document;
             try {
+                if (fetcher.isDisallowed(url)) {
+                    log.debug("Skip url disallowed by robots.txt: {}", url);
+                    cacheAsNonJob(url);
+                    return true;
+                }
+                domainDelayService.await(url);
                 document = fetcher.getDocument(url);
             } catch (FetchException e) {
                 fetchAttempts.remove(url);
+                if (GONE_STATUSES.contains(e.getStatusCode())) {
+                    // or every sitemap reading would bring it back
+                    cacheAsNonJob(url);
+                }
                 countFetchError(url, e.getStatusCode(), "Fetch failed url={} status={}");
                 return true;
             } catch (PlaywrightException e) {
@@ -295,13 +324,21 @@ public class CrawlWorker implements SmartLifecycle {
 
             counter(URLS_CRAWLED, url).increment();
 
-            if (isJobPageUrl(url)) {
+            boolean jobPage = isJobPageUrl(url);
+            if (jobPage) {
                 log.info("Extract job by url: {}", url);
                 JobPosting jobPosting = jobPostingExtractor.extract(document, url);
                 if (jobPosting != null) {
+                    // Publish first: a job marked as seen but never sent would be lost for good. Sent twice is
+                    // harmless, the backend upserts.
+                    try {
+                        jobPostingPublisher.push(jobPosting);
+                    } catch (AmqpException e) {
+                        queueService.push(crawlUrl);
+                        throw e;
+                    }
                     crawledUrlService.save(url, JobPostingHasher.hash(jobPosting), jobPosting.getExpiredDate());
                     cacheService.markSeenJob(url);
-                    jobPostingPublisher.push(jobPosting);
                     counter(JOBS_EXTRACTED, url).increment();
                 } else {
                     log.info("Failed to extract job posting, treating as non-job url: {}", url);
@@ -310,6 +347,10 @@ public class CrawlWorker implements SmartLifecycle {
             } else {
                 log.info("Url is not a job page: {}", url);
                 cacheAsNonJob(url);
+            }
+
+            if (jobPage && properties.hasSitemap(url)) {
+                return true;
             }
 
             List<String> extractedUrls = urlExtractor.extractUrls(document).stream()
@@ -472,6 +513,7 @@ public class CrawlWorker implements SmartLifecycle {
                     if (source.seeds() != null) {
                         source.seeds().forEach(seed -> addDomain(domains, seed));
                     }
+                    addDomain(domains, source.jobPageUrlPrefix());
                 });
         return domains;
     }

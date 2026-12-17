@@ -122,7 +122,8 @@ public class StructureDiscoveryCoordinator implements AutoCloseable {
         }
         Instant now = clock.instant();
         for (SourceProperties source : crawlerProperties.sources()) {
-            if (!source.enabled()) {
+            // plain HTTP sources are chosen for their JSON-LD and need no XPaths
+            if (!source.enabled() || source.usesHttp()) {
                 continue;
             }
             String key = DomainConfigProvider.domainKey(sourceUrl(source));
